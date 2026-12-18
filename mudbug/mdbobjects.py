@@ -3,6 +3,8 @@ from datetime import datetime
 
 from mudbug.mdbreader import mdb_action
 
+DATETIME_FORMAT = '%Y-%m-%d %H:%M:%S'
+
 class ManualHeaderReader(csv.DictReader):
     def __init__(self, source, columns, encoding=None, *args, **kw):
         self.encoding = encoding
@@ -50,7 +52,7 @@ class Row(dict):
             try: d[i] = int(d[i])
             except ValueError: d[i] = None
         for dt in self.datetime_fields:
-            try: d[dt] = datetime.strptime(d[dt], '%Y-%m-%d %H:%M:%S')
+            try: d[dt] = datetime.strptime(d[dt], DATETIME_FORMAT)
             except ValueError: d[dt] = None
         dict.__init__(self, d)
 
@@ -76,10 +78,13 @@ class Table(object):
     @property
     def rows(self):
         if self._rows is None:
+            # Since mdb-tools 0.9, -D applies only to columns shown as
+            # "Short Date" in Access. -T applies to all other date columns.
             rowstream = mdb_action(
-                'export -D "%Y-%m-%d %k:%M:%S"',
+                'export',
                 self.database.mdbpath,
-                self.tablename)
+                self.tablename,
+                options=['-D', DATETIME_FORMAT, '-T', DATETIME_FORMAT])
             rowdicts = HeaderReader(rowstream, encoding='UTF-8')
             self._rows = [self.rowclass(row) for row in rowdicts]
         return self._rows
@@ -89,4 +94,5 @@ class Mdb(object):
         self.mdbpath = mdbpath
         self.tables = dict((tablename, Table(self, tablename))
                            for tablename in
-                           mdb_action('tables', self.mdbpath).read().split())
+                           mdb_action('tables', self.mdbpath,
+                                      options=['-1']).read().splitlines())
