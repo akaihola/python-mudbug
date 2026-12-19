@@ -13,9 +13,12 @@ if sys.version_info[0] == 2:  # noqa: UP036 - the table API requires Python 2.7
 else:
     from setuptools import setup
 
-    modules.append('mudbug.vba')
+    modules.extend(['mudbug._access', 'mudbug.layouts', 'mudbug.vba'])
     options['python_requires'] = '>=3.10'
-    options['extras_require'] = {'vba': ['olefile>=0.47', 'oletools==0.60.2']}
+    options['extras_require'] = {
+        'layouts': ['olefile>=0.47'],
+        'vba': ['olefile>=0.47', 'oletools==0.60.2'],
+    }
 
 setup(
     name='mudbug',

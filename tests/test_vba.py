@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mudbug import vba
+from mudbug import _access, vba
 
 DATA = Path(os.environ["MDBTESTDATA"]) / "data"
 NORTHWIND = DATA / "nwind.mdb"
@@ -55,7 +55,7 @@ def jet4_page(index: int, data: bytes) -> bytes:
 def test_jet4(tmp_path: Path) -> None:
     # Repack the public project's bytes into Jet 4 pages in reverse order.
     # Only the two metadata queries are simulated.
-    blocks = vba._read_blocks(NORTHWIND, jet4=False)
+    blocks = _access.read_blocks(NORTHWIND, jet4=False)
     size = int.from_bytes(blocks[0][4:8], "little")
     storage = bytearray(size)
     for index, data in blocks.items():
@@ -71,29 +71,35 @@ def test_jet4(tmp_path: Path) -> None:
     # The low 24 bits of the catalogue ID identify the table page.
     tables = [{"Type": "1", "Name": "MSysAccessObjects", "Id": str(0x1000011)}]
     catalogue = [{"ID": str(i)} for i in range(len(pages))]
-    with patch.object(vba, "_records", side_effect=[tables, catalogue]):
+    with patch.object(_access, "_records", side_effect=[tables, catalogue]):
         check_northwind(vba.read_modules(path))
 
 
 def test_jet3_missing_data() -> None:
     # Block 61 is padding. Its neighbour contains stream data.
-    blocks = vba._read_blocks(NORTHWIND, jet4=False)
+    blocks = _access.read_blocks(NORTHWIND, jet4=False)
     del blocks[60]
-    with pytest.raises(vba.VbaError, match="outside stream padding"):
-        vba._unpack(blocks, NORTHWIND.stat().st_size, jet4=False)
+    with (
+        pytest.raises(_access.StorageError, match="outside stream padding"),
+        _access.open_storage(blocks, NORTHWIND.stat().st_size, jet4=False),
+    ):
+        pytest.fail("Expected a missing block to reject the storage")
 
 
 def test_jet4_missing_data() -> None:
     blocks = {0: pack("<II", 5, 8192), 1: bytes(3992), 3: bytes(3992)}
-    with pytest.raises(vba.VbaError, match="Missing Jet 4"):
-        vba._unpack(blocks, 16384, jet4=True)
+    with (
+        pytest.raises(_access.StorageError, match="Missing Jet 4"),
+        _access.open_storage(blocks, 16384, jet4=True),
+    ):
+        pytest.fail("Expected a missing block to reject the storage")
 
 
 def test_bad_row_flags() -> None:
     page = bytearray(jet4_page(1, b""))
     pack_into("<H", page, 14, 91 | 0x4000)
-    with pytest.raises(vba.VbaError, match="row"):
-        list(vba._page_blocks(bytes(page), jet4=True))
+    with pytest.raises(_access.StorageError, match="row"):
+        list(_access._page_blocks(bytes(page), jet4=True))
 
 
 def test_duplicate_blocks(tmp_path: Path) -> None:
@@ -101,10 +107,10 @@ def test_duplicate_blocks(tmp_path: Path) -> None:
     path.write_bytes(jet4_page(1, b"") * 2)
     tables = [{"Type": "1", "Name": "MSysAccessObjects", "Id": "17"}]
     with (
-        patch.object(vba, "_records", side_effect=[tables, [{"ID": "1"}]]),
-        pytest.raises(vba.VbaError, match="Duplicate"),
+        patch.object(_access, "_records", side_effect=[tables, [{"ID": "1"}]]),
+        pytest.raises(_access.StorageError, match="Duplicate"),
     ):
-        vba._read_blocks(path, jet4=True)
+        _access.read_blocks(path, jet4=True)
 
 
 def test_missing_mdbtools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
